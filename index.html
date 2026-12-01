@@ -404,7 +404,7 @@ nav.tabs button[aria-current="page"]{background:var(--accent-soft);color:var(--a
               <div class="seg" id="cut" role="group" aria-labelledby="cutLbl">
                 <button data-v="10">10%</button><button data-v="20">20%</button><button data-v="30">30%</button>
               </div></div>
-            <div class="field" id="ptField" hidden><span class="label" id="ptLbl">Empujes por serie (se guarda sola al llegar)</span>
+            <div class="field" id="ptField" hidden><span class="label" id="ptLbl">Empujes válidos por serie</span>
               <div class="seg" id="pushTarget" role="group" aria-labelledby="ptLbl">
                 <button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button><button data-v="6">6</button><button data-v="0">Libre</button>
               </div></div>
@@ -1086,8 +1086,11 @@ function addRep(rep){ // punto de entrada de datos reales: lo llama también el 
   const pushEx = !!exo(S.liveSet.exercise).push;
   if (!pushEx && S.reps.length > 1 && vl > S.liveSet.cut) beep(520, 220, 3); else beep(1046, 70, 1);
   // máquina de scrum: al llegar a los empujes pedidos, la serie se guarda sola
-  if (pushEx && S.pushTarget && S.reps.length >= S.pushTarget){
-    const n = S.reps.length; endSet();
+  // (los marcados "revisar" —acomodo, golpe— no cuentan: si no, la serie se cortaba antes y el empuje
+  // que faltaba arrancaba otra serie)
+  const nOk = pushEx ? S.reps.filter(r => !overMax(r)).length : 0;
+  if (pushEx && S.pushTarget && nOk >= S.pushTarget){
+    const n = nOk; endSet();
     autoNote = `Serie guardada: ${n} empujes. El próximo empuje arranca una serie nueva.`;
     beep(1318, 90, 2);
     if (S.tab === 'Serie') renderSerie();
@@ -1154,27 +1157,25 @@ function renderSerie(newRep){
   const last = reps[reps.length-1];
   const best = reps.length ? Math.max(...reps.map(r=>r.v)) : 0;
   const vl = last ? (1-last.v/best)*100 : 0;
-  // máquina de scrum: grande la velocidad pico; abajo aceleración pico, hasta 1 cm, avance y media
+  // máquina de scrum: grande el tiempo hasta el tope (sale de todo el empuje: lo más confiable); abajo la
+  // velocidad media, los tiempos a 1 y 5 cm y la aceleración. La pico queda de referencia. Si el empuje está
+  // marcado "revisar" no se muestra un número grande que el jugador pueda creer.
   const lbl = (id, t) => { $(id).previousElementSibling.textContent = t; };
-  lbl('tPeak', isPushEx ? 'Aceleración pico' : 'Pico'); lbl('tPow', isPushEx ? 'Hasta 1 cm' : 'Potencia');
-  lbl('tRom', isPushEx ? 'Avance' : 'Recorrido'); $('tRom').parentElement.className = 'tile'; lbl('tVL', isPushEx ? 'V media' : 'Pérdida');
+  lbl('tPeak', isPushEx ? 'V media' : 'Pico'); lbl('tPow', isPushEx ? 'Hasta 1 cm' : 'Potencia');
+  lbl('tRom', isPushEx ? 'Aceleración pico' : 'Recorrido'); $('tRom').parentElement.className = 'tile'; lbl('tVL', isPushEx ? 'V pico (referencia)' : 'Pérdida');
   $('tF').closest('.tiles').hidden = isPushEx; $('zone').hidden = isPushEx; $('zbar').hidden = isPushEx;
   if (last && isPushEx){
-    $('repno').textContent = `EMPUJE ${reps.length} · VELOCIDAD PICO`;
-    $('vel').innerHTML = `${fmt(last.vp)}<small>m/s</small>`;
-    const k = S.springK > 0 ? S.springK : 0, mm = has(last.pmax) ? last.pmax : last.rom*1000;
-    $('tPeak').innerHTML = has(last.apk) ? `${fmt(last.apk,1)}<small>m/s²</small>` : '—';
+    const bad = overMax(last), tp = topeOn(), vmed = has(last.vm) ? last.vm : last.v;
+    $('repno').textContent = `EMPUJE ${reps.length} · ${tp ? `TIEMPO HASTA EL TOPE (${kg(S.pushMax)} CM)` : 'VELOCIDAD MEDIA'}`;
+    $('vel').innerHTML = bad ? `<span style="color:var(--warn,#E0A030);font-size:.5em">revisar</span>`
+      : tp ? (has(last.dur) ? `${fmt(last.dur*1000,0)}<small>ms</small>` : '—') : `${fmt(vmed)}<small>m/s</small>`;
+    $('tPeak').innerHTML = `${fmt(vmed)}<small>m/s</small>`;
     $('tPow').innerHTML = has(last.t10) && last.t10 >= 0 ? `${fmt(last.t10*1000,0)}<small>ms</small>` : '—';
     $('tPowRel').textContent = has(last.t50) && last.t50 >= 0 ? `5 cm en ${fmt(last.t50*1000,0)} ms` : '';
-    if (topeOn()){
-      $('tRom').innerHTML = has(last.dur) ? `${fmt(last.dur*1000,0)}<small>ms</small>` : '—';
-      lbl('tRom', overMax(last) ? 'Al tope · revisar' : `Hasta el tope (${kg(S.pushMax)} cm)`);
-    } else {
-      $('tRom').innerHTML = `${fmt(mm/10,1)}<small>cm</small>${!overMax(last)&&k?` <small>· ${fmt(mm/10*k,0)} kg</small>`:''}`;
-      if (overMax(last)) lbl('tRom', `Avance · revisar (máx. ${kg(S.pushMax)} cm)`);
-    }
-    $('tRom').parentElement.className = 'tile' + (overMax(last) ? ' warnv' : '');
-    $('tVL').innerHTML = `${fmt(has(last.vm)?last.vm:last.v)}<small>m/s</small>`; $('tVLbox').className = 'tile';
+    $('tRom').innerHTML = has(last.apk) ? `${fmt(last.apk,1)}<small>m/s²</small>` : '—';
+    $('tRom').parentElement.className = 'tile';
+    $('tVL').innerHTML = `${fmt(last.vp)}<small>m/s</small>`; $('tVLbox').className = 'tile';
+    if (bad) ['tPeak','tPow','tRom','tVL'].forEach(id => { $(id).innerHTML = '—'; }), $('tPowRel').textContent = 'mal tomado: sacalo con la ✕';
     drawCurve(last); renderSci(shown, reps, best, 0);
     if (newRep){ $('vel').classList.remove('pop'); void $('vel').offsetWidth; $('vel').classList.add('pop'); }
   } else if (last){
@@ -1445,9 +1446,9 @@ function setRow(s, showAth){
     const ok = s.reps.filter(r => !overMax(r)), nBad = s.reps.length - ok.length;
     const bestP = ok.reduce((a,r)=> !a || mm(r) > mm(a) ? r : a, null);
     const t1 = ok.map(r=>r.t10).filter(x=>has(x) && x >= 0);
-    const vpk = ok.length ? Math.max(...ok.map(r=>r.vp||0)) : 0;
+    const vpk = ok.length ? Math.max(...ok.map(r=>has(r.vm)?r.vm:r.v||0)) : 0;
     return `<div class="item tap" data-set="${s.id}"><div class="load">${kg(s.load)}<small> kg</small></div>
-      <div class="meta"><b>${showAth?esc(athName(s.athlete))+' · ':''}${e.name}</b><br>${s.reps.length} empuje${s.reps.length===1?"":"s"} · ${topeOn() ? (()=>{ const tt = ok.map(r=>r.dur).filter(x=>has(x)&&x>0); return tt.length ? `al tope en ${fmt(Math.min(...tt)*1000,0)} ms` : 'al tope —'; })() : `máx. ${bestP?fmt(mm(bestP)/10,1)+' cm'+(k?` (${fmt(mm(bestP)/10*k,0)} kg)`:''):'—'}`}${t1.length?` · 1 cm en ${fmt(Math.min(...t1)*1000,0)} ms`:''} · v pico ${fmt(vpk)} m/s · ${hh}${nBad?` · <span class="rv">${nBad} a revisar</span>`:''}</div>
+      <div class="meta"><b>${showAth?esc(athName(s.athlete))+' · ':''}${e.name}</b><br>${s.reps.length} empuje${s.reps.length===1?"":"s"} · ${topeOn() ? (()=>{ const tt = ok.map(r=>r.dur).filter(x=>has(x)&&x>0); return tt.length ? `al tope en ${fmt(Math.min(...tt)*1000,0)} ms` : 'al tope —'; })() : `máx. ${bestP?fmt(mm(bestP)/10,1)+' cm'+(k?` (${fmt(mm(bestP)/10*k,0)} kg)`:''):'—'}`}${t1.length?` · 1 cm en ${fmt(Math.min(...t1)*1000,0)} ms`:''} · v media ${fmt(vpk)} m/s · ${hh}${nBad?` · <span class="rv">${nBad} a revisar</span>`:''}</div>
       <div class="vlp ok">›</div></div>`;
   }
   return `<div class="item tap" data-set="${s.id}"><div class="load">${kg(s.load)}<small> kg</small></div>
@@ -1586,7 +1587,7 @@ function renderAtletas(){
   const exIds = [...new Set(S.sets.filter(s=>s.athlete===a.id).map(s=>s.exercise))];
   $('adSummary').innerHTML = exIds.length ? `<table class="mini"><tr><th>Ejercicio</th><th>1RM est.</th><th>1RM / peso</th><th>Mejor VMP</th><th>Carga máx.</th><th>Sesiones</th></tr>${exIds.map(ex=>{
       if (exo(ex).push){ const P = pushSessions(a.id, ex), q = pushStatsOf(P.flatMap(o=>o.sets.flatMap(s=>s.reps)));
-        return `<tr><td>${exo(ex).name}</td><td colspan="3">v pico ${fmt(q.vp)} m/s · 1 cm en ${pms(q.t10)} · ${topeOn()?`al tope en ${pms(q.top)}`:`avance ${q.mm!=null?fmt(q.mm/10,1)+' cm':'—'}`}</td><td>${kg(Math.max(...P.flatMap(o=>o.sets.map(s=>s.load))))} kg</td><td>${P.length}</td></tr>`; }
+        return `<tr><td>${exo(ex).name}</td><td colspan="3">v media ${fmt(q.vm)} m/s · 1 cm en ${pms(q.t10)} · ${topeOn()?`al tope en ${pms(q.top)}`:`avance ${q.mm!=null?fmt(q.mm/10,1)+' cm':'—'}`}</td><td>${kg(Math.max(...P.flatMap(o=>o.sets.map(s=>s.load))))} kg</td><td>${P.length}</td></tr>`; }
       const rm = currentRM(a.id, ex), ses = sessionsOf(a.id, ex), bwN = bwAt(a.id);
       return `<tr><td>${exo(ex).name}</td><td>${rm?Math.round(rm)+' kg':'—'}</td><td>${rm&&bwN?fmt(rm/bwN,2):'—'}</td><td>${fmt(Math.max(...ses.map(o=>o.best)))} m/s</td><td>${kg(Math.max(...ses.map(o=>o.maxLoad)))} kg</td><td>${ses.length}</td></tr>`;
     }).join('')}</table>` : '<div class="empty">Sin series todavía. Tocá «Entrenar ahora».</div>';
@@ -1683,7 +1684,9 @@ function overMax(r){
       || (has(r.apk) && r.apk > 15)                        // golpe, no empuje
       || (has(r.am) && has(r.apk) && r.am > r.apk)         // media mayor que el pico: imposible
       || (has(r.t10) && r.t10 >= 0 && r.t10 < 0.040)       // 1 cm en menos de 40 ms: arranque mal detectado
-      || (has(r.dur) && r.dur > 0.6); }                    // tardó demasiado: juntó acomodo y empuje
+      || (has(r.dur) && r.dur > 0.6)                       // tardó demasiado: juntó acomodo y empuje
+      || (has(r.vp) && r.vp > 1.5)                         // velocidad imposible para la máquina
+      || (has(r.t10) && has(r.t20) && r.t20 > r.t10 && r.t10 > 4.5*(r.t20 - r.t10)); }   // arranque adelantado (acomodo)
   return S.pushMax > 0 && pmm(r) / 10 > S.pushMax * 1.03; }
 function pushStatsOf(reps){
   reps = reps.filter(r => !overMax(r));
@@ -1713,11 +1716,11 @@ function pushProgressHTML(ath, ex, since=0, pdf=false){
   const kpis = (topeOn() ? kp('Más rápido al tope', all.top!=null?fmt(all.top*1000,0):'—', 'ms', `<div class="d">${kg(S.pushMax)} cm · menos es mejor</div>`)
       : kp('Mejor avance', all.mm!=null?fmt(all.mm/10,1):'—', 'cm', `<div class="d">${S.springK>0&&all.mm!=null?fmt(all.mm/10*S.springK,0)+' kg':'cargá kg por cm para ver la fuerza'}</div>`))
     + kp('Más rápido a 1 cm', all.t10!=null?fmt(all.t10*1000,0):'—', 'ms', '<div class="d">menos es mejor</div>')
-    + kp('V pico máx.', fmt(all.vp), 'm/s', dl('vp','',2))
+    + kp('V media máx.', fmt(all.vm), 'm/s', dl('vm','',2))
     + kp('Acel. pico máx.', all.apk!=null?fmt(all.apk,1):'—', 'm/s²', dl('apk','',1));
   const chart = (title, sub, series, opt) => pdf ? `<div><h3>${title}</h3><svg class="chart" viewBox="0 0 340 180">${timeSVG(series, opt)}</svg></div>`
     : `<section class="panel"><div class="phead"><h2>${title}</h2><span class="sub">${sub}</span></div><svg class="chart" viewBox="0 0 340 180">${timeSVG(series, opt)}</svg></section>`;
-  const charts = chart('Velocidad pico', 'mejor empuje de cada sesión', [{color:c1, pts:pts('vp')}])
+  const charts = chart('Velocidad media', 'mejor empuje de cada sesión', [{color:c1, pts:pts('vm')}])
     + chart('Tiempo hasta 1 cm', 'más rápido de cada sesión · menos es mejor', [{color:c2, pts:pts('t10')}], {yFmt:v=>Math.round(v), unit:' ms'})
     + (topeOn() ? chart('Tiempo hasta el tope', `${kg(S.pushMax)} cm · más rápido de cada sesión · menos es mejor`, [{color:c1, pts:pts('top')}], {yFmt:v=>Math.round(v), unit:' ms'})
                : chart('Avance máximo', 'cm por sesión', [{color:c1, pts:pts('mm')}], {yFmt:v=>fmt(v,1), unit:' cm'}))
@@ -2068,14 +2071,31 @@ function exportData(){
   const text = JSON.stringify(data);
   const name = `trakvbt-${dayKey(Date.now())}.json`;
   const blob = new Blob([text], {type:'application/json'});
+  // en celular/iPad: menú de compartir (Guardar en Archivos). En la compu: descarga directa (el menú de
+  // compartir de Windows a veces no aparece y parecía que no hacía nada)
+  const mobile = /iPhone|iPad|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   try {
     const file = new File([blob], name, {type:'application/json'});
-    if (navigator.canShare && navigator.canShare({files:[file]})) { navigator.share({files:[file], title:'Respaldo TrakVBT'}).catch(()=>{}); return; }
+    if (mobile && navigator.canShare && navigator.canShare({files:[file]})) {
+      navigator.share({files:[file], title:'Respaldo TrakVBT'}).then(()=>toastIn('dToast','Respaldo guardado'), e => { if (e && e.name !== 'AbortError') backupFallback(blob, name); });
+      return;
+    }
   } catch(e){}
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url), 4000);
-  toastIn('dToast','Respaldo descargado');
+  setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  // la app abierta desde la pantalla de inicio del iPhone no descarga: se ofrece abrir el archivo
+  backupFallback(blob, name, true);
+}
+function backupFallback(blob, name, tried){
+  const url = URL.createObjectURL(blob);
+  openSheet(`<h2>Respaldo</h2>
+    <p class="note" style="margin:0">${tried ? 'Si no apareció la descarga, ' : ''}tocá <b>Abrir respaldo</b>: se abre el archivo y lo guardás desde ahí
+      (en el iPhone/iPad: Compartir → Guardar en Archivos; en la compu: Ctrl+S).</p>
+    <p class="note" style="margin:6px 0 0">Nombre: <b>${esc(name)}</b> · ${fmt(blob.size/1024,0)} KB</p>
+    <div class="row"><a class="btn1" href="${url}" target="_blank" rel="noopener" download="${esc(name)}" style="text-decoration:none">Abrir respaldo</a>
+      <button class="btn2" id="bkClose">Listo</button></div>`);
+  $('bkClose').onclick = () => { closeSheet(); setTimeout(()=>URL.revokeObjectURL(url), 1000); };
 }
 function importData(text){
   let d = text;
@@ -2619,15 +2639,20 @@ function renderScrum(reps, shown){
     box.innerHTML = `<span class="label">Máquina de scrum</span>
       <div class="note">Medí con el <b>encoder</b> (cable al marco que se mueve, caja en la parte fija, en línea con el resorte) o con el <b>sensor</b> pegado con el imán al marco que se mueve. Antes de cada empuje la máquina tiene que estar quieta un momento. Cada empuje aparece acá: avance, arranque, velocidad y aceleración.</div>${kIn}`;
   } else {
-    const p = pushes[pushes.length-1];
+    // la tarjeta muestra el MEJOR empuje válido de la serie (el último ya está grande arriba)
+    const okP = pushes.filter(r => !overMax(r));
+    const p = okP.length ? okP.reduce((a,r) => topeOn() ? (has(r.dur) && (!has(a.dur) || r.dur < a.dur) ? r : a)
+                                                          : ((has(r.vm)?r.vm:r.v) > (has(a.vm)?a.vm:a.v) ? r : a))
+                         : pushes[pushes.length-1];
+    const pBad = !okP.length;
     const peak = topeOn() ? `<b>${has(p.dur)?fmt(p.dur*1000,0):'—'}</b><small>ms hasta el tope (${kg(S.pushMax)} cm)${k?` · ${fmt(S.pushMax*k,0)} kg al tope`:''}</small>`
                : k ? `<b>${fmt(kgOf(p.pmax),0)}</b><small>kg de fuerza pico · ${fmt(p.pmax/10,1)} cm</small>`
                    : `<b>${fmt(p.pmax/10,1)}</b><small>cm de avance máximo · cargá el resorte para ver kg</small>`;
     const rfd = k ? `${fmt(kgOf(p.rfd),0)}<small> kg/s</small>` : `${fmt(p.rfd/10,0)}<small> cm/s</small>`;
     const imp = !has(p.imp) ? '—' : k ? `${fmt(kgOf(p.imp),0)}<small> kg·s</small>` : `${fmt(p.imp/10,1)}<small> cm·s</small>`;
     const rows = pushes.map((r,i) => `<tr${overMax(r)?' class="revisar"':''}><td>${i+1}</td><td>${topeOn() ? (has(r.dur)?fmt(r.dur*1000,0)+' ms':'—')+(overMax(r)?'<br><small class="rv">revisar</small>':'') : overMax(r) ? fmt(r.pmax/10,1)+' cm<br><small class="rv">revisar</small>' : k ? fmt(kgOf(r.pmax),0)+' kg' : fmt(r.pmax/10,1)+' cm'}</td><td>${has(r.t10)&&r.t10>=0?fmt(r.t10*1000,0):'—'}</td><td>${has(r.t20)&&r.t20>=0?fmt(r.t20*1000,0):'—'}</td><td>${fmt(r.vp)}</td><td>${has(r.apk)?fmt(r.apk,1):'—'}</td><td>${has(r.hold)?fmt(r.hold,1):'—'}</td></tr>`).join('');
-    box.innerHTML = `<span class="label">Máquina de scrum · empuje ${pushes.length}</span>
-      <div class="scrbig">${peak}</div>
+    box.innerHTML = `<span class="label">Máquina de scrum · ${pBad ? 'todavía sin empujes válidos' : `mejor de la serie (empuje ${pushes.indexOf(p)+1} de ${pushes.length})`}</span>
+      <div class="scrbig">${pBad ? '<b style="color:var(--warn,#E0A030);font-size:28px">revisar</b>' : peak}</div>
       <div class="scrgrid">
         <div><span>Hasta 1 cm</span><b>${t(p.t10)}</b></div>
         <div><span>Hasta 2 cm</span><b>${t(p.t20)}</b></div>
